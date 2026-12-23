@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var BQ_VERSION = 43;
+    var BQ_VERSION = 45;
 
     // Нова версія має право працювати поверх старої; стара не блокує нову
     if (window.bq_version && window.bq_version >= BQ_VERSION) return;
@@ -662,7 +662,7 @@
         return true;
     }
 
-    /* ---------- 2. Пошук у Jackett ---------- */
+    /* ---------- 2. Пошук через налаштований парсер Lampa ---------- */
 
     function movieYear(card) {
         if (!card || isSeriesCard(card)) return 0;
@@ -671,12 +671,19 @@
     }
 
     function movieYears(text, card) {
-        text = String(text || '');
-        // A numeric movie title (e.g. "1917" or "2012") is not its release year.
-        [card && card.title, card && card.original_title].forEach(function (title) {
-            if (/^\d{4}$/.test(String(title || ''))) {
-                text = text.replace(new RegExp('(^|[^0-9])' + title + '(?=$|[^0-9])', 'g'), '$1');
-            }
+        // Frame sizes and years belonging to the title are not release years.
+        text = String(text || '').replace(/\b\d{3,4}\s*[xх×*]\s*\d{3,4}\b/gi, ' ');
+        var titles = [card && card.title, card && card.original_title];
+        if (titles.some(function (t) { return /^(wonder woman|диво[- ]жінка|чудо[- ]женщина)\s+1984$/i.test(t || ''); })) {
+            titles.push('Wonder Woman 1984', 'Диво-жінка 1984', 'Чудо-женщина 1984', 'WW1984');
+        }
+        var word = '0-9a-zа-яёіїєґ';
+        titles.forEach(function (title) {
+            if (!/(?:18|19|20)\d{2}/.test(title || '')) return;
+            var parts = String(title).toLowerCase().match(/[0-9a-zа-яёіїєґ]+/gi);
+            if (!parts) return;
+            var pattern = parts.join('[^' + word + ']+');
+            text = text.replace(new RegExp('(^|[^' + word + '])' + pattern + '(?=$|[^' + word + '])', 'gi'), '$1 ');
         });
         var years = [], match, re = /(^|[^0-9a-z])(18\d{2}|19\d{2}|20\d{2})(?=$|[^0-9a-z])/ig;
         while ((match = re.exec(text))) {
@@ -707,8 +714,8 @@
         // Зводимо найпоширеніші варіанти до одного формату.
         if (!item.Title) item.Title = item.title || item.Name || item.name || '';
         if (item.Size === undefined) item.Size = item.size || 0;
-        if (item.Seeders === undefined) item.Seeders = item.seeders || item.Seeds || item.seeds || 0;
-        if (!item.MagnetUri) item.MagnetUri = item.magnetUri || item.magnet || '';
+        if (item.Seeders === undefined) item.Seeders = item.seeders || item.Seeds || item.seeds || item.Seed || 0;
+        if (!item.MagnetUri) item.MagnetUri = item.magnetUri || item.magnet || item.Magnet || '';
         if (!item.Link) item.Link = item.link || item.DownloadUri || item.downloadUrl || '';
         item.Title = String(item.Title || '');
         item.Size = Math.max(0, Number(item.Size) || 0);
@@ -719,11 +726,50 @@
         return item;
     }
 
-    function search(query, done, fail) {
-        function results(json) {
-            var list = Array.isArray(json) ? json :
-                (json && (json.Results || json.results || (json.data && (json.data.Results || json.data.results)))) || [];
-            return Array.isArray(list) ? list.map(normalizeResult).filter(Boolean) : [];
+    function parserTimeout() {
+        var seconds = Number(Lampa.Storage.get('parse_timeout', 15));
+        return (seconds >= 15 && seconds <= 120 ? seconds : 15) * 1000;
+    }
+
+    // Match the card search in Lampa. A global text search omits title_original,
+    // year, genres and category, which some indexers need to identify a release.
+    function cardSearch(card, local, original) {
+        var movie = {};
+        Object.keys(card).forEach(function (key) { if (key !== '__proto__') movie[key] = card[key]; });
+        movie.title = local || original;
+        movie.original_title = original || local;
+        movie.genres = Array.isArray(card.genres) ? card.genres.filter(function (g) { return g && g.name; }) : [];
+        if (isSeriesCard(card)) {
+            movie.original_name = movie.original_name || movie.original_title;
+            movie.number_of_seasons = Number(movie.number_of_seasons) || 1;
+        }
+        else {
+            movie.original_name = '';
+            movie.number_of_seasons = 0;
+            if (!movie.release_date && movieYear(card)) movie.release_date = String(movieYear(card));
+        }
+        var year = String(movie.first_air_date || movie.release_date || '').slice(0, 4);
+        var mode = String(Lampa.Storage.get('parse_lang', 'df'));
+        var parts = /^lg/.test(mode) ? [movie.title] : [movie.original_title];
+        if (/^df_lg/.test(mode) && original && local && original !== local) parts.push(local);
+        if (/^lg_df/.test(mode) && original && local && original !== local) parts.push(original);
+        if (/_year$/.test(mode) && /^\d{4}$/.test(year)) parts.push(year);
+        return { movie: movie, search: parts.join(' '), search_one: movie.title, search_two: movie.original_title,
+            from_search: false, page: 1, component: 'torrents' };
+    }
+
+    function search(query, done, fail, params) {
+        function receive(json) {
+            if (typeof json === 'string') {
+                try { json = JSON.parse(json); } catch (e) { json = null; }
+            }
+            var payload = json && (json.Results || json.results || json.data || json);
+            var list = Array.isArray(payload) ? payload : payload && (payload.Results || payload.results);
+            if (json && (json.Error || json.error || (payload && (payload.Error || payload.error)))) {
+                return fail('Парсер повернув помилку — перевір його налаштування');
+            }
+            if (!Array.isArray(list)) return fail('Парсер повернув невідомий формат відповіді');
+            done(list.map(normalizeResult).filter(Boolean));
         }
         // Use the same configured parser and primary/secondary sources as Lampa.
         // Its network instance is shared: cancellation must NOT call Parser.clear().
@@ -731,12 +777,15 @@
             var settled = false;
             var release = trackRequest(function () { settled = true; });
             try {
-                Lampa.Parser.get({ search: query, from_search: true }, function (json) {
+                Lampa.Parser.get(params || { search: query, from_search: true }, function (json) {
                     if (settled) return;
-                    settled = true; release(); done(results(json));
-                }, function () {
+                    settled = true; release(); receive(json);
+                }, function (error) {
                     if (settled) return;
-                    settled = true; release(); fail('Налаштований парсер не відповів або відхилив запит');
+                    settled = true; release();
+                    var code = Number(error && error.status);
+                    fail(code === 401 || code === 403 ? 'Парсер відхилив доступ — перевір ключ' :
+                        'Налаштований парсер не відповів або відхилив запит');
                 });
             } catch (e) {
                 if (!settled) { settled = true; release(); fail('Не вдалося звернутися до налаштованого парсера'); }
@@ -761,14 +810,12 @@
             '&Query=' + encodeURIComponent(query);
 
         var net = new Lampa.Reguest();
-        if (net.timeout) net.timeout(15000);
+        if (net.timeout) net.timeout(parserTimeout());
         var untrack = trackRequest(function () { if (net.clear) net.clear(); });
 
         net.native(api, function (json) {
             untrack();
-            // Частина проксі повертає масив напряму або використовує lower-case.
-            if (json && (json.Error || json.error)) return fail('Парсер повернув помилку — перевір його налаштування');
-            done(results(json));
+            receive(json);
         }, function (xhr) {
             untrack();
             fail(xhr && (xhr.status === 401 || xhr.status === 403) ?
@@ -1497,7 +1544,7 @@
             if (!current(requestId)) return;
             // Різні індексатори по-різному обробляють апострофи, тире та рік.
             // Тому формуємо кілька компактних варіантів, але без дублювання.
-            var queries = [], querySeen = {};
+            var queries = [], querySeen = Object.create(null);
 
             function addQuery(q) {
                 q = String(q || '').replace(/\s+/g, ' ').trim();
@@ -1505,14 +1552,14 @@
                 var key = q.toLowerCase();
                 if (querySeen[key]) return;
                 querySeen[key] = true;
-                queries.push(q);
+                queries.push({ text: q });
             }
 
             function addTitleVariants(q) {
                 if (!q) return;
                 addQuery(q);
 
-                var plain = q
+                var plain = String(q)
                     .replace(/[’'`]/g, ' ')
                     .replace(/[‐‑‒–—:;,.!?()[\]{}]/g, ' ')
                     .replace(/\s+/g, ' ')
@@ -1535,10 +1582,22 @@
             addTitleVariants(card.title);
             addTitleVariants(card.original_title);
 
+            if (!queries.length) return report('У картки немає назви для пошуку');
+            var singleFallback = null;
+            if ((title || original) && Lampa.Parser && typeof Lampa.Parser.get === 'function') {
+                var params = cardSearch(card, title, original);
+                // Avoid a redundant second request for a single, unambiguous title.
+                if (queries.length === 1 && queries[0].text === params.search) singleFallback = queries.pop();
+                queries.unshift({ text: params.search, params: params });
+            }
             // Не перевантажуємо слабкі Jackett/JacRed інсталяції.
             queries = queries.slice(0, 6);
 
             var pending = queries.length, merged = [], seen = {}, failMsg = null;
+            var stats = lastReport.search = { attempts: 0, errors: 0, card: 0, text: 0 };
+            // One parser budget for the entire batch, plus a little time for
+            // Lampa to deliver its own timeout or partial multi-source result.
+            var deadline = Date.now() + parserTimeout() + 1000;
 
             function add(list) {
                 (list || []).forEach(function (i) {
@@ -1550,9 +1609,16 @@
                     if (seen[key]) {
                         var previous = seen[key];
                         previous.Seeders = Math.max(previous.Seeders, i.Seeders);
-                        ['ffprobe', 'Audio', 'audio', 'audio_tracks', 'audioTracks', 'info', 'general'].forEach(function (field) {
+                        previous.Size = Math.max(previous.Size, i.Size);
+                        ['MagnetUri', 'Link', 'Year', 'year', 'release_year',
+                            'ffprobe', 'Audio', 'audio', 'audio_tracks', 'audioTracks', 'info', 'general'].forEach(function (field) {
                             if (!previous[field] || (Array.isArray(previous[field]) && !previous[field].length)) previous[field] = i[field];
                         });
+                        // A bare tracker title can arrive before a labelled copy.
+                        // Preserve all explicit years and the stricter media flags.
+                        if (previous.Title.indexOf(i.Title) < 0 && previous.Title.length + i.Title.length < 1024) {
+                            previous.Title = i.Title.indexOf(previous.Title) >= 0 ? i.Title : previous.Title + ' / ' + i.Title;
+                        }
                         return;
                     }
                     seen[key] = i;
@@ -1567,29 +1633,43 @@
                 route(merged, card, target);
             }
 
-            if (!queries.length) return report('У картки немає назви для пошуку');
-            // Не більше двох одночасних запитів; кожний має власний таймер.
+            // Не більше двох одночасних запитів у межах спільного часу пошуку.
             var next = 0;
             function launch() {
-                if (next >= queries.length) return;
+                if (next >= queries.length || !current(requestId)) return;
                 var q = queries[next++], settled = false, cancel;
+                stats.attempts++;
                 var timer = setTimeout(function () {
                     if (typeof cancel === 'function') cancel();
                     settle([], 'Перевищено час очікування парсера');
-                }, 15000);
+                }, Math.max(0, deadline - Date.now()));
+                var untrackTimer = trackRequest(function () { clearTimeout(timer); });
                 function settle(list, error) {
                     if (settled) return;
                     settled = true;
-                    clearTimeout(timer);
+                    clearTimeout(timer); untrackTimer();
                     if (!current(requestId)) return;
-                    if (error) failMsg = error;
+                    if (error) { failMsg = error; stats.errors++; }
+                    stats[q.params ? 'card' : 'text'] += list.length;
                     add(list);
+                    if (q.params && singleFallback && !merged.some(function (item) {
+                        var voice = requiredVoice();
+                        return (item.MagnetUri || item.Link) && movieYearMatches(item, card) &&
+                            (!voice || releaseLanguages(item)[voice]);
+                    })) {
+                        queries.push(singleFallback);
+                        pending++;
+                    }
+                    if (Date.now() >= deadline && next < queries.length) {
+                        pending -= queries.length - next;
+                        queries.length = next;
+                    }
                     done();
                     launch();
                 }
                 try {
-                    cancel = search(q, function (list) { settle(list); },
-                        function (error) { settle([], error); });
+                    cancel = search(q.text, function (list) { settle(list || []); },
+                        function (error) { settle([], error); }, q.params);
                 } catch (e) { settle([], 'Помилка запиту до парсера'); }
             }
             launch();
@@ -1888,6 +1968,11 @@
                     '3d': '3D', series: 'Серіал замість фільму', metadata: 'Метадані / сезон / файли', playback: 'Плеєр / аудіодоріжка', stream: 'Готовність відеопотоку', excluded: 'Тимчасово виключені роздачі', server: 'TorrServe', parser: 'Парсер' };
                 var items = [{ title: escapeText(lastReport.status) },
                     { title: 'Знайдено: ' + lastReport.found + '; кандидатів: ' + lastReport.candidates + '; спроб: ' + lastReport.tried }];
+                var stats = lastReport.search;
+                if (stats) {
+                    items.push({ title: 'Запитів до парсера ' + stats.attempts + ', з помилкою ' + stats.errors });
+                    items.push({ title: 'До об’єднання дублів за карткою ' + stats.card + ', за назвою ' + stats.text });
+                }
                 if (lastReport.release) items.push({ title: escapeText(lastReport.release) });
                 if (lastReport.reconnects) items.push({ title: 'Повторних з’єднань із TorrServe: ' + lastReport.reconnects });
                 Object.keys(lastReport.reasons).forEach(function (key) { items.push({ title: (names[key] || key) + ': ' + lastReport.reasons[key] }); });

@@ -165,3 +165,20 @@ test('replacement action is accessible and is not duplicated across renders or u
  f.w.eval(source.replace('var BQ_VERSION = '+version+';', 'var BQ_VERSION = '+(version+1)+';'));
  f.render();f.tick(2000);assert.equal(f.$('.view--bq-next').length,1);f.dom.window.close();
 });
+test('the remote starts card and text searches and the report separates errors from empty hits',()=>{
+    const f=boot(), calls=[];
+    f.w.Lampa.Parser={get(p,done,fail){
+        calls.push(p);
+        if(p.movie) return fail('https://example.invalid/?apikey=secret');
+        done({Results:[]});
+    }};
+    f.render();f.tick(2000);f.$('.view--bq').trigger('hover:enter');
+    assert.equal(calls.length,2);assert(calls[0].movie);assert(calls[1].from_search);
+    assert.equal(f.$('.bq-progress').length,0);
+    const action=f.$('<div></div>');
+    f.settings.find(p=>p.param.name==='bq_last_report').onRender(action);action.trigger('hover:enter');
+    const items=f.selection().items.map(i=>i.title).join(' ');
+    assert.match(items,/Запитів до парсера 2, з помилкою 1/);
+    assert.doesNotMatch(items,/secret|example.invalid/);
+    f.dom.window.close();
+});

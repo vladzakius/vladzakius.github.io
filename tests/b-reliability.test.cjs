@@ -890,3 +890,130 @@ test('replacement refuses to substitute another movie year or language',()=>{
  f.api.replaceRelease(recall2012);assert.equal(f.requests.length,0);assert.equal(f.api.report().reasons.excluded,1);
  assert.equal(f.api.report().reasons.identity,1);assert.equal(f.api.report().reasons.language,1);
 });
+
+// v45: exercise the whole card -> parser -> selection path, not just raw text queries.
+test('the first request carries the same metadata and search preference as the native card',()=>{
+    const f=fixture(), queries=[];
+    f.storage.parse_lang='lg_df_year';
+    f.storage.bq_voice='ukr';
+    const movie={...recall2012, id:32, genres:[{id:5,name:'Пригоди'},null]};
+    f.context.Lampa.Parser={get(p,done){
+        queries.push(p);
+        done({Results:!p.from_search && p.movie && p.movie.release_date==='2012-08-02' ?
+            [release('Total Recall (2012) 1080p UKR','by-card')] : []});
+    }};
+    f.api.findBest(movie);
+    const p=queries[0];
+    assert.equal(p.search,'Згадати все Total Recall 2012');
+    assert.equal(p.search_one,'Згадати все'); assert.equal(p.search_two,'Total Recall');
+    assert.equal(p.movie.id,32); assert.equal(p.movie.genres.length,1);
+    assert.equal(movie.genres.length,2);
+    assert.equal(f.requests[0].body.link,'by-card');
+    assert(queries.length<=6);
+});
+test('a TV card with no genres supplies normalized series data without mutating the card',()=>{
+    const f=fixture(), calls=[];
+    const series=Object.freeze({name:'Приклад',original_name:'Example',first_air_date:'2021-02-03',media_type:'tv'});
+    f.context.Lampa.Parser={get(p,done){
+        calls.push(p);
+        done(p.movie ? [release('Example S01','show')] : []);
+    }};
+    f.api.findBest(series);
+    const p=calls[0];
+    assert.equal(p.movie.title,'Приклад'); assert.equal(p.movie.original_title,'Example');
+    assert.equal(p.movie.original_name,'Example');assert(p.movie.number_of_seasons>0);
+    assert.deepEqual(plain(p.movie.genres),[]); assert.equal(f.requests[0].body.link,'show');
+});
+for(const mode of ['empty','rejected','throw'])test('plain title fallback survives '+mode+' card response even for a single title',()=>{
+    const f=fixture(), calls=[];
+    f.context.Lampa.Parser={get(p,done,fail){
+        calls.push(p);
+        if(p.from_search) return done({results:[release('Sintel UKR','plain')]});
+        if(mode==='rejected') return fail('error');
+        if(mode==='throw') throw new Error('old parser');
+        done({Results:[]});
+    }};
+    f.api.findBest({title:'Sintel'});
+    assert.equal(calls.length,2); assert.equal(calls[0].search,calls[1].search);
+    assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.link,'plain');
+});
+test('configured parser deadline permits a slower native result and only one launch',()=>{
+    const f=fixture(), calls=[];
+    f.storage.parse_timeout=30;
+    f.context.Lampa.Parser={get(p,done){calls.push({p,done});}};
+    f.api.findBest({title:'Sintel',original_title:'Sintel',release_date:'2010-09-27'});
+    f.tick(18000); calls[0].done({Results:[release('Sintel (2010)','slow')]});
+    for (const c of calls.slice(1)) c.done([]);
+    f.tick(100000); assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.link,'slow');
+});
+test('a duplicate can supply a missing link, year and language for the same hash',()=>{
+    const f=fixture();f.storage.bq_voice='ukr';
+    f.context.Lampa.Parser={get(p,done){done({Results:[
+        {Title:'Total Recall 1080p',InfoHash:'abc',Seeders:32},
+        {Title:'Total Recall 1080p',InfoHash:'ABC',Seeders:2,Year:2012,Link:'found',Audio:['ukr']}
+    ]});}};
+    f.api.findBest(recall2012);assert.equal(f.api.report().found,1);
+    assert.equal(f.requests[0].body.link,'found');
+});
+test('an error envelope or invalid parser response cannot masquerade as zero results or reveal keys',()=>{
+    for(const response of [{error:'example.invalid?apikey=private'},'server unavailable',{data:{Error:'private'}}]){
+        const f=fixture();
+        f.context.Lampa.Parser={get(p,done){done(response);}};
+        f.api.findBest({title:'Example'});
+        assert.equal(f.api.report().reasons.parser,1);
+        assert.doesNotMatch(JSON.stringify(f.api.report()),/private|example.invalid/);
+        assert.equal(f.requests.length,0);
+    }
+});
+test('nested array and serialized parser results work through Lampa.Parser',()=>{
+    for(const response of [{data:[release('Sintel UKR','link')]},JSON.stringify({Results:[release('Sintel UKR','link')]})]){
+        const f=fixture();f.context.Lampa.Parser={get(p,done){done(response);}};
+        f.api.findBest({title:'Sintel'});assert.equal(f.requests[0].body.link,'link');
+    }
+});
+test('title year and frame dimensions do not reject a correct release or video file',()=>{
+    const f=fixture();
+    const movie={title:'Диво-жінка 1984',original_title:'Wonder Woman 1984',release_date:'2020-12-16'};
+    f.api.pick([release('Диво-жінка 1984 / Wonder Woman 1984 (2020) UKR [1920×1080]','right')],movie);
+    assert.equal(f.requests.length,1);
+    filesReady(f,['Wonder.Woman.1984.2020.1920х1080.mkv']);
+    assert.equal(f.plays.length,1);
+});
+test('a number in a title cannot confirm the release year and a conflicting year still blocks',()=>{
+    const f=fixture();
+    const movie={title:'Диво-жінка 1984',original_title:'Wonder Woman 1984',release_date:'2020-12-16'};
+    f.api.pick([release('Wonder Woman 1984 (2019) UKR','wrong'),release('Wonder Woman 1984 UKR','none')],movie);
+    assert.equal(f.requests.length,0);assert.equal(f.api.report().reasons.identity,2);
+});
+test('a stalled parser does not multiply the configured wait by the number of queries',()=>{
+    const f=fixture(), requests=[];
+    f.context.Lampa.Parser={get(p,done){requests.push(done);},clear(){assert.fail('shared parser cleared');}};
+    f.api.findBest({title:'One: two', original_title:'Three: four', release_date:'2020-01-01'});
+    requests[0]([release('Example (2020) UKR','cached')]);
+    f.tick(16000); assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.link,'cached');
+    assert.equal(requests.length,3);assert.equal(f.api.report().search.errors,2);
+    for(const done of requests) done([release('Other (2020) UKR','late')]);
+    f.tick(120000);assert.equal(f.requests.length,1);
+});
+test('a global search can recover a missing language even when the card had results',()=>{
+    const f=fixture();
+    f.storage.bq_voice='ukr';
+    f.context.Lampa.Parser={get(p,done){done([release(p.from_search?'Example UKR':'Example','shared')]);}};
+    f.api.findBest({title:'Example'});
+    assert.equal(f.api.report().found,1); assert.equal(f.requests[0].body.link,'shared');
+});
+test('more complete duplicate titles must not override a conflicting release year',()=>{
+    const f=fixture();
+    f.context.Lampa.Parser={get(p,done){done([release('Total Recall (2012)','shared'),release('Total Recall (1990)','shared')]);}};
+    f.api.findBest(recall2012); assert.equal(f.requests.length,0);assert.equal(f.api.report().reasons.identity,1);
+});
+test('a cancelled card search cannot launch text fallbacks or overwrite the next report',()=>{
+    const f=fixture(), requests=[];
+    f.context.Lampa.Parser={get(p,done,fail){requests.push({p,done,fail});},clear(){assert.fail('shared parser cleared');}};
+    f.api.findBest({title:'Old'});
+    f.api.findBest({title:'New'});
+    requests[0].fail('late');
+    requests[1].done([release('New','current')]);
+    f.tick(120000); assert.equal(requests.length,2);assert.equal(f.requests[0].body.link,'current');
+    assert.equal(f.api.report().search.errors,0);assert.equal(f.api.report().search.attempts,1);
+});
