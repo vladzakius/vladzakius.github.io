@@ -182,3 +182,16 @@ test('the remote starts card and text searches and the report separates errors f
     assert.doesNotMatch(items,/secret|example.invalid/);
     f.dom.window.close();
 });
+test('the settings and in-card progress cover the extended warmup and one launch',()=>{
+    const f=playbackFlow(true);
+    const warm=f.settings.find(p=>p.param.name==='bq_warm');
+    assert.match(warm.field.description,/12/);assert.match(warm.field.description,/30/);
+    f.result();f.respond(0,{hash:'synthetic'});f.respond(1,{file_stats:[{path:'Movie.mkv',id:1}]});
+    for(let i=0;i<10;i++){f.respond(3+i,{preloaded_bytes:i*4,preload_size:100});f.tick(1500);}
+    f.tick(500); // Next one-second redraw after the last status update at 13.5 s.
+    assert.equal(f.plays.length,0);assert.equal(f.$('.bq-progress__time').text(),'15 с');
+    assert.match(f.$('.bq-progress__text').text(),/36%/);
+    f.respond(13,{preloaded_bytes:51,preload_size:100});assert.equal(f.plays.length,1);
+    f.progress();f.tick(60000);assert.equal(f.$('.bq-progress').length,0);assert.equal(f.plays.length,1);
+    f.dom.window.close();
+});

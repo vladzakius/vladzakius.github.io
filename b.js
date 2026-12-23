@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var BQ_VERSION = 45;
+    var BQ_VERSION = 46;
 
     // Нова версія має право працювати поверх старої; стара не блокує нову
     if (window.bq_version && window.bq_version >= BQ_VERSION) return;
@@ -839,6 +839,15 @@
         return u.replace(/\/+$/, '');
     }
 
+    function authorizeTorrServe(request) {
+        var auth = Lampa.Storage.get('torrserver_auth', false);
+        if (auth === true || auth === 'true') {
+            var login = Lampa.Storage.get('torrserver_login', '');
+            var pass = Lampa.Storage.get('torrserver_password', '');
+            request.setRequestHeader('Authorization', 'Basic ' + btoa(unescape(encodeURIComponent(login + ':' + pass))));
+        }
+    }
+
     // POST на /torrents з JSON-тілом
     function tsApi(body, done, fail) {
         var url = serverAddress || (serverAddress = tsUrl());
@@ -887,12 +896,7 @@
                 request.open('POST', url + '/torrents', true);
                 request.setRequestHeader('Content-Type', 'application/json');
                 request.timeout = 15000;
-                var auth = Lampa.Storage.get('torrserver_auth', false);
-                if (auth === true || auth === 'true') {
-                    var login = Lampa.Storage.get('torrserver_login', '');
-                    var pass = Lampa.Storage.get('torrserver_password', '');
-                    request.setRequestHeader('Authorization', 'Basic ' + btoa(unescape(encodeURIComponent(login + ':' + pass))));
-                }
+                authorizeTorrServe(request);
                 request.onload = function () {
                     var status = request.status;
                     var temporary = status === 0 || status === 502 || status === 503 || status === 504;
@@ -1120,12 +1124,7 @@
                 // do not allow. One plain GET fallback shares the same deadline
                 // and is aborted after the 512 KiB sample arrives.
                 if (useRange) request.setRequestHeader('Range', 'bytes=0-524287');
-                var auth = Lampa.Storage.get('torrserver_auth', false);
-                if (auth === true || auth === 'true') {
-                    var login = Lampa.Storage.get('torrserver_login', '');
-                    var pass = Lampa.Storage.get('torrserver_password', '');
-                    request.setRequestHeader('Authorization', 'Basic ' + btoa(unescape(encodeURIComponent(login + ':' + pass))));
-                }
+                authorizeTorrServe(request);
                 request.timeout = 8000;
                 request.onprogress = function (event) { if (xhr === request) received(event.loaded); };
                 request.onload = function () {
@@ -1153,16 +1152,34 @@
 
         var finished = false, requestId = operation, cancelRequest, next;
         var t0 = Date.now();
-        var lastPre = -1, stallAt = Date.now();
-        var deadline = setTimeout(function () { finish('Буфер не підготовлено за 12 с'); }, 12000);
+        var lastPre = -1, stallAt = t0;
+        var initialEnd = t0 + 12000, hardEnd = t0 + 30000, expiresAt = initialEnd;
+        var deadline = setTimeout(expire, 12000);
         var untrack = trackRequest(finish);
+
+        function expire() {
+            if (expiresAt === hardEnd) return finish('Буфер не підготовлено за 30 с');
+            if (expiresAt === initialEnd) return finish('Буфер не підготовлено за 12 с');
+            finish('Буфер перестав зростати — перевіряю інший реліз');
+        }
+
+        // Only newly downloaded bytes earn extra time. Allow four polling
+        // intervals after progress, even if the next status request hangs.
+        function extend(now) {
+            var until = Math.min(hardEnd, now + 6000);
+            if (until <= expiresAt) return;
+            expiresAt = until;
+            clearTimeout(deadline);
+            deadline = setTimeout(expire, until - now);
+        }
 
         // Штовхаємо TorrServe качати з цієї позиції
         var xhr;
         try {
             xhr = new XMLHttpRequest();
             xhr.open('GET', streamUrl + '&preload', true);
-            xhr.timeout = 15000;
+            xhr.timeout = 30000;
+            authorizeTorrServe(xhr);
             xhr.onload = xhr.onerror = xhr.ontimeout = function () {};
             xhr.send();
         } catch (e) {}
@@ -1185,27 +1202,33 @@
             if (finished) return;
             if (!current(requestId)) return finish();
             // An unready stream must not be handed to an unobservable Android player.
-            if (Date.now() - t0 > 12000) return finish('Буфер не підготовлено за 12 с');
+            if (Date.now() >= expiresAt) return expire();
 
             cancelRequest = tsApi({ action: 'get', hash: hash }, function (t) {
                 if (finished) return;
                 if (!current(requestId)) return finish();
-                var pre = t && t.preloaded_bytes, size = t && t.preload_size;
+                var now = Date.now();
+                if (now >= expiresAt) return expire();
+                var pre = Number(t && t.preloaded_bytes), size = Number(t && t.preload_size);
 
-                if (pre === undefined || !size) {
+                if (!isFinite(pre) || pre < 0 || !isFinite(size) || size <= 0) {
                     // Older servers: check the selected stream directly instead of assuming readiness.
-                    if (Date.now() - t0 > 3000) return finish();
+                    if (now - t0 > 3000) return finish();
                 }
                 else {
-                    var pct = Math.min(100, Math.round(pre * 100 / size));
+                    var pct = Math.min(100, Math.floor(pre * 100 / size));
                     showProgress('Буферизація ' + pct + '%…');
 
-                    // 50% буфера достатньо для гладкого старту
-                    if (pct >= 50) return finish();
+                    // Half the requested buffer triggers the separate stream probe.
+                    if (pre >= size / 2) return finish();
 
                     // A stalled cache is a candidate failure, not playback success.
-                    if (pre > lastPre) { lastPre = pre; stallAt = Date.now(); }
-                    else if (Date.now() - stallAt > 5000) return finish('Буфер не зростає — перевіряю інший реліз');
+                    if (pre > lastPre) {
+                        lastPre = pre;
+                        stallAt = now;
+                        if (pre > 0) extend(now);
+                    }
+                    else if (now - stallAt > 5000) return finish('Буфер не зростає — перевіряю інший реліз');
                 }
 
                 next = setTimeout(poll, 1500);
@@ -1953,7 +1976,7 @@
         Lampa.SettingsApi.addParam({
             component: 'best_quality',
             param: { name: STORE.warm, type: 'trigger', default: true },
-            field: { name: 'Буферизація перед стартом', description: 'До 12 секунд буферизації. Перевірка надходження відеоданих працює також при вимкненій буферизації' }
+            field: { name: 'Буферизація перед стартом', description: 'Спочатку до 12 с. Якщо буфер наповнюється, очікування продовжується до 30 с. Перевірка фрагмента відео працює завжди.' }
         });
 
         Lampa.SettingsApi.addParam({

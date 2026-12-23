@@ -1017,3 +1017,89 @@ test('a cancelled card search cannot launch text fallbacks or overwrite the next
     f.tick(120000); assert.equal(requests.length,2);assert.equal(f.requests[0].body.link,'current');
     assert.equal(f.api.report().search.errors,0);assert.equal(f.api.report().search.attempts,1);
 });
+
+// v46: run the adaptive buffer with a simulated monotonic clock and no media requests.
+function warming(realProbe = false, settings = {}) {
+    const f=fixture(), http=xhrMock(f), errors=[];
+    Object.assign(f.storage,{bq_warm:true},settings);
+    if(realProbe) f.api.hooks(null,null,null,f.api.probeStream);
+    let starts=0;
+    f.api.warmUp('hash','http://server.invalid/stream/movie.mkv?link=hash&index=7&play',()=>starts++,e=>errors.push(e));
+    function status(bytes,size=100) {
+        const req=f.requests.shift();
+        assert.ok(req,'expected another status poll');
+        req.done({preloaded_bytes:bytes,preload_size:size});
+    }
+    return {...f,http,errors,starts:()=>starts,status};
+}
+test('a growing cache survives 12s and must pass the exact file probe after reaching 50%',()=>{
+    const f=warming(true);
+    for(let i=1;i<=12;i++){f.status(String(i*3),'100');f.tick(1500);}
+    assert.equal(f.errors.length,0);assert.equal(f.http.length,1);assert.equal(f.http[0].timeout,30000);
+    assert.match(f.http[0].url,/index=7&play&preload$/);
+    f.status(50);assert(f.http[0].aborted);assert.equal(f.starts(),0);
+    const sample=f.http[1];assert.match(sample.url,/index=7&play$/);assert.equal(sample.headers.Range,'bytes=0-524287');
+    sample.status=206;sample.getResponseHeader=()=>'video/x-matroska';sample.onprogress({loaded:524288});
+    f.tick(60000);assert.equal(f.starts(),1);assert.equal(f.errors.length,0);assert.equal(f.requests.length,0);
+});
+test('49.9 percent is still below the readiness threshold',()=>{
+    const f=warming();f.status(499,1000);assert.equal(f.starts(),0);f.tick(1500);
+    f.status(500,1000);assert.equal(f.starts(),1);assert.equal(f.errors.length,0);
+});
+test('continuous slow progress cannot extend preparation past 30 seconds',()=>{
+    const f=warming();
+    for(let i=1;i<=19;i++){f.status(i);f.tick(1500);}
+    const pending=f.requests.shift();f.tick(1499);assert.equal(f.errors.length,0);
+    f.tick(1);assert.equal(f.errors.length,1);assert.match(f.errors[0].message,/30/);
+    assert(f.http[0].aborted);pending.done({preloaded_bytes:90,preload_size:100});
+    f.tick(60000);assert.equal(f.starts(),0);assert.equal(f.errors.length,1);
+});
+test('a pending status request cannot keep an extended buffer alive without progress',()=>{
+    const f=warming();
+    for(let i=1;i<=9;i++){f.status(i);f.tick(1500);}
+    f.tick(4499);assert.equal(f.errors.length,0);
+    f.tick(1);assert.equal(f.errors.length,1);assert.equal(f.errors[0].reason,'stream');
+    assert(f.http[0].aborted);assert.equal(f.starts(),0);
+});
+test('cancelling in the extended window blocks late counters and playback',()=>{
+    const f=warming();
+    for(let i=1;i<=10;i++){f.status(i);f.tick(1500);}
+    f.api.cancel();f.status(60);f.tick(60000);
+    assert(f.http[0].aborted);assert.equal(f.errors.length,0);assert.equal(f.starts(),0);
+});
+test('a buffer stall after the original limit switches release exactly once',()=>{
+    const f=fixture(),http=xhrMock(f);f.storage.bq_warm=true;
+    f.api.pick([release('Example 1080p','first',{Seeders:90}),release('Example 1080p','second',{Seeders:10})],{title:'Example'});
+    assert.equal(f.requests[0].body.link,'first');filesReady(f,['movie.mkv']);
+    for(let i=1;i<=12;i++){
+        const status=f.requests.shift();assert.equal(status.body.action,'get');
+        status.done({preloaded_bytes:Math.min(9,i),preload_size:100});
+        f.tick(1500);
+    }
+    assert.equal(f.requests.length,1);assert.equal(f.requests[0].body.action,'add');
+    assert.equal(f.requests[0].body.link,'second');assert.equal(f.api.report().tried,2);
+    assert.equal(f.api.report().reasons.stream,1);assert(http[0].aborted);
+    filesReady(f,['next.mkv'],'second-hash');f.requests.shift().done({preloaded_bytes:55,preload_size:100});
+    assert.equal(f.plays.length,1);assert.match(f.plays[0].url,/next.mkv/);
+});
+test('TorrServe preload uses the same configured authentication as the file probe',()=>{
+    const f=warming(true,{torrserver_auth:true,torrserver_login:'test',torrserver_password:'example'});
+    f.status(50);
+    const expected='Basic '+Buffer.from('test:example').toString('base64');
+    assert.equal(f.http[0].headers.Authorization,expected);assert.equal(f.http[1].headers.Authorization,expected);
+    f.api.cancel();
+});
+test('older servers without counters still require a readable sample',()=>{
+    const f=warming(true);
+    for(let i=0;i<4;i++){f.requests.shift().done({});if(i<3)f.tick(1500);}
+    assert.equal(f.http.length,2);assert.equal(f.starts(),0);assert(f.http[0].aborted);
+    f.tick(8000);assert.equal(f.errors[0].reason,'stream');assert.equal(f.starts(),0);
+});
+test('a late 50% reading gets a separate sample window past the buffer limit',()=>{
+    const f=warming(true);
+    for(let i=1;i<=19;i++){f.status(i);f.tick(1500);}
+    f.status(50);f.tick(7000);assert.equal(f.errors.length,0);assert.equal(f.starts(),0);
+    const sample=f.http[1];sample.status=206;sample.getResponseHeader=()=>'video/mp4';
+    sample.response={byteLength:524288};sample.onload();f.tick(60000);
+    assert.equal(f.starts(),1);assert.equal(f.errors.length,0);
+});
