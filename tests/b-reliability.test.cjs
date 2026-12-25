@@ -1103,3 +1103,47 @@ test('a late 50% reading gets a separate sample window past the buffer limit',()
     sample.response={byteLength:524288};sample.onload();f.tick(60000);
     assert.equal(f.starts(),1);assert.equal(f.errors.length,0);
 });
+// v47: a release must download faster than the video plays.
+function speedRun(mbit, options = {}) {
+    const f=fixture(), errors=[], size=32*1048576;let starts=0;
+    f.storage.bq_warm=true;xhrMock(f);
+    f.api.warmUp('hash','http://server.invalid/stream/a.mkv?link=hash&index=1&play',()=>starts++,e=>errors.push(e),options);
+    let ms=0;
+    while(f.requests.length&&ms<30000){
+        f.requests.shift().done({preloaded_bytes:Math.min(size,mbit*125*ms),preload_size:size});
+        f.tick(1500);ms+=1500;
+    }
+    return {starts,errors,ms};
+}
+test('a swarm slower than the bitrate is rejected early instead of starting',()=>{
+    const r=speedRun(6,{need:20});
+    assert.equal(r.starts,0);assert.equal(r.errors.length,1);assert.equal(r.errors[0].reason,'slow');
+    assert(r.ms<=12000);assert(Math.abs(r.errors[0].ratio-.3)<.02);
+});
+test('a fast swarm, unknown bitrate and forced start are accepted',()=>{
+    for(const [mbit,options] of [[60,{need:20}],[9,{need:6}],[10,{}],[10,{need:20,force:true}]])
+        assert.equal(speedRun(mbit,options).starts,1,JSON.stringify([mbit,options]));
+});
+test('slow releases are skipped, and the fastest is forced when none is fast enough',()=>{
+    const run=ratios=>{
+        const f=fixture(), log=[];f.storage.bq_warm=true;
+        f.api.hooks(null,(hash,url,done,fail,speed)=>{
+            log.push(hash+(speed.force?'!':''));
+            if(!speed.force&&hash in ratios)fail({reason:'slow',message:'slow',ratio:ratios[hash]});else done();
+        });
+        f.api.pick([['A',90],['B',50],['C',10]].map(([k,s])=>release('Example 1080p',k,{Seeders:s})),{title:'Example'});
+        for(let i=0;i<20&&f.requests.length;i++){
+            const key=f.requests[0].body.link;
+            filesReady(f,['movie.mkv'],key);
+        }
+        return log.join(' ')+' plays:'+f.plays.length;
+    };
+    assert.equal(run({A:.3}),'A B plays:1');
+    assert.equal(run({A:.3,B:.8,C:.5}),'A B C B! plays:1');
+});
+test('HDrezka studio and HDRip are not mistaken for HDR',()=>{
+    const f=fixture();f.storage.bq_hdr='avoid';
+    assert(f.api.scoreRelease(release('Example 1080p WEB-DL HDrezka Studio','a'))>0);
+    assert(f.api.scoreRelease(release('Example HDRip','b'))>0);
+    assert.equal(f.api.scoreRelease(release('Example 2160p HDR10+','c')),-1);
+});

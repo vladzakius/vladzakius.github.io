@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var BQ_VERSION = 46;
+    var BQ_VERSION = 47;
 
     // Нова версія має право працювати поверх старої; стара не блокує нову
     if (window.bq_version && window.bq_version >= BQ_VERSION) return;
@@ -35,6 +35,8 @@
     var curSeason = 0;
     var curYear = 0;
     var operation = 0;
+    // Виміряна межа каналу TorrServe → цей пристрій, Мбіт/с (0 — не обмежує)
+    var linkLimit = 0;
     var recentPlayback = {}, excludedReleases = {};
     var audioGuardCleanup = null;
     var requestsToCancel = [];
@@ -45,6 +47,7 @@
     function current(id) { return id === operation && window.bq_version === BQ_VERSION; }
     function beginOperation() {
         operation++;
+        linkLimit = 0;
         stopProgress();
         if (audioGuardCleanup) audioGuardCleanup();
         var pending = requestsToCancel;
@@ -572,7 +575,7 @@
         // HDR / Dolby Vision — залежить від можливостей телевізора
         var hm = hdrMode();
         var hasDV  = /dolby.?vision|\bdv\b/.test(t);
-        var hasHDR = /hdr(?!ip)/.test(t);   // HDRip — це тип джерела, а не HDR
+        var hasHDR = /\bhdr(?!ip|ez)/.test(t);   // не HDRip (джерело) і не HDrezka (студія)
 
         if (hm === 'avoid') {
             // SDR-телевізор: HDR/DV дає темну блеклу картинку — відкидаємо
@@ -1046,7 +1049,9 @@
                 first_air_date: card.first_air_date,
                 number_of_seasons: card.number_of_seasons,
                 poster_path: card.poster_path,
-                runtime: card.runtime
+                runtime: card.runtime,
+                episode_run_time: card.episode_run_time,
+                last_episode_to_air: card.last_episode_to_air && { runtime: card.last_episode_to_air.runtime }
             }
         };
 
@@ -1093,9 +1098,19 @@
 
     // Read only a small range from the exact selected file. HTTP connectivity and
     // torrent-wide cache counters alone do not prove that this file delivers bytes.
-    function probeStream(url, done, fail) {
+    // Середній бітрейт файлу, Мбіт/с. 0 — тривалість невідома, швидкість не оцінюємо.
+    function fileMbit(bytes, card, series) {
+        var minutes = series ? Number((card.episode_run_time || [])[0]) ||
+            Number(card.last_episode_to_air && card.last_episode_to_air.runtime) : Number(card.runtime);
+        var value = minutes > 0 ? bytes * 8 / (minutes * 60) / 1e6 : 0;
+        return value > 0.3 && value < 250 ? value : 0;
+    }
+
+    function probeStream(url, done, fail, need) {
         var id = operation, finished = false, xhr;
-        var timer = setTimeout(function () { finish('Потік не завантажив перевірочний фрагмент за 8 с'); }, 8000);
+        // Готовий буфер дає змогу заміряти канал від TorrServe до цього пристрою.
+        var sample = need ? 4194304 : 524288, firstAt = 0, firstBytes = 0, lastBytes = 0;
+        var timer = setTimeout(expire, 8000);
         var untrack = trackRequest(function () { finish('Скасовано'); });
         function finish(error) {
             if (finished) return;
@@ -1103,14 +1118,31 @@
             clearTimeout(timer); untrack();
             try { xhr.abort(); } catch (e) {}
             if (!current(id)) return;
-            if (error) fail({ message: error, reason: 'stream' }); else done();
+            if (error) fail(typeof error === 'object' ? error : { message: error, reason: 'stream' }); else done();
+        }
+        function expire() {
+            if (finished) return;
+            if (lastBytes >= 524288) return measured();
+            finish('Потік не завантажив перевірочний фрагмент за 8 с');
+        }
+        function measured() {
+            var ms = Date.now() - firstAt;
+            var rate = need && ms >= 100 ? (lastBytes - firstBytes) * 8 / ms / 1000 : 0;
+            if (rate && rate < need) {
+                linkLimit = rate;
+                return finish({ message: 'Мережа до TorrServe ' + rate.toFixed(1) + ' Мбіт/с, а відео потребує ' +
+                    need.toFixed(1), reason: 'network', ratio: rate / need });
+            }
+            finish();
         }
         function received(bytes) {
             if (finished) return;
+            if (bytes > 0 && !firstAt) { firstAt = Date.now(); firstBytes = bytes; }
+            lastBytes = bytes;
             var type = String(xhr.getResponseHeader('Content-Type') || '').toLowerCase();
             if (xhr.status !== 200 && xhr.status !== 206) return finish('Потік: HTTP ' + xhr.status);
             if (/text\/|json|xml|mpegurl/.test(type)) return finish('Сервер повернув відповідь без відеоданих');
-            if (bytes >= 524288) finish();
+            if (bytes >= sample) measured();
         }
         showProgress('Перевіряю завантаження фрагмента відео…');
         function send(useRange) {
@@ -1123,30 +1155,45 @@
                 // Older WebViews preflight Range, which some TorrServe versions
                 // do not allow. One plain GET fallback shares the same deadline
                 // and is aborted after the 512 KiB sample arrives.
-                if (useRange) request.setRequestHeader('Range', 'bytes=0-524287');
+                if (useRange) request.setRequestHeader('Range', 'bytes=0-' + (sample - 1));
                 authorizeTorrServe(request);
                 request.timeout = 8000;
                 request.onprogress = function (event) { if (xhr === request) received(event.loaded); };
                 request.onload = function () {
                     if (finished || xhr !== request) return;
                     received(request.response && request.response.byteLength || 0);
+                    if (!finished && lastBytes >= 524288) return measured();
                     if (!finished) finish('Потік повернув неповний перевірочний фрагмент');
                 };
                 request.onerror = function () {
                     if (finished || xhr !== request) return;
-                    if (useRange) { request.abort(); send(false); }
+                    if (useRange) { firstAt = firstBytes = lastBytes = 0; request.abort(); send(false); }
                     else finish('Не вдалося прочитати відеопотік');
                 };
-                request.ontimeout = function () { if (xhr === request) finish('Потік не завантажив перевірочний фрагмент за 8 с'); };
+                request.ontimeout = function () { if (xhr === request) expire(); };
                 request.send();
             } catch (e) { finish('Не вдалося перевірити відеопотік'); }
         }
         send(true);
     }
 
-    function warmUp(hash, streamUrl, done, fail) {
+    function warmUp(hash, streamUrl, done, fail, speed) {
         fail = fail || function () {};
-        function ready() { probeStream(streamUrl, done, fail); }
+        // speed.force: усі роздачі повільні, свідомо беремо найшвидшу
+        var force = !!(speed && speed.force), need = force ? 0 : Number(speed && speed.need) || 0;
+        var samples = [], buffered = 0;
+        function ready() { probeStream(streamUrl, done, fail, buffered >= 8388608 ? need : 0); }
+        // Стійка швидкість за весь час або за останні ~5 с, а не миттєвий сплеск.
+        function swarmRate(now) {
+            var last = samples[samples.length - 1], first = samples[0], recent = first;
+            samples.forEach(function (s) { if (now - s.t >= 4500) recent = s; });
+            function rate(a) { return last.t > a.t ? (last.b - a.b) * 8 / (last.t - a.t) / 1000 : 0; }
+            return Math.max(rate(first), rate(recent));
+        }
+        function slow(rate) {
+            finish({ message: 'Роздача дає ' + rate.toFixed(1) + ' Мбіт/с, а відео потребує ' + need.toFixed(1),
+                reason: 'slow', ratio: rate / need });
+        }
         var w = cfg('warm', 'true');
         if (!(w === true || w === 'true')) return ready();
 
@@ -1217,10 +1264,24 @@
                 }
                 else {
                     var pct = Math.min(100, Math.floor(pre * 100 / size));
-                    showProgress('Буферизація ' + pct + '%…');
+                    // Точніший бітрейт, якщо TorrServe вже прочитав заголовок файлу.
+                    var exact = Number(t.bit_rate) / 1e6;
+                    if (need && exact > 0.3 && exact < 250) need = exact;
+                    buffered = pre;
+                    if (!samples.length) samples.push({ t: t0, b: 0 });
+                    // Час пошуку пірів — не швидкість роздачі.
+                    if (pre === 0) samples = [{ t: now, b: 0 }];
+                    else samples.push({ t: now, b: pre });
+                    var rate = swarmRate(now);
+                    showProgress('Буферизація ' + pct + '%' + (rate ? ' · ' + rate.toFixed(1) +
+                        (need ? ' з ' + need.toFixed(1) : '') + ' Мбіт/с' : '') + '…');
 
                     // Half the requested buffer triggers the separate stream probe.
-                    if (pre >= size / 2) return finish();
+                    // The swarm must also outrun the bitrate, or playback will stutter.
+                    if (pre >= size / 2 && (!need || rate >= need * 1.15)) return finish();
+                    if (need && pre >= size * 0.95) return slow(rate);
+                    if (need && pre > 0 && now - t0 >= 10000 && rate < need * 0.7) return slow(rate);
+                    if (need && pre > 0 && now - t0 >= 20000 && rate < need * 1.15) return slow(rate);
 
                     // A stalled cache is a candidate failure, not playback success.
                     if (pre > lastPre) {
@@ -1439,7 +1500,7 @@
                         '?link=' + encodeURIComponent(hash) + '&index=' + encodeURIComponent(f.id) + '&play',
                         title: series ? baseName(f.path) : title, path: f.path, torrent_hash: hash,
                         timeline: timeline, quality: false, card: card, ffprobe: Array.isArray(item.ffprobe) ? item.ffprobe : undefined,
-                        bq_episode: episode, bq_index: index, bq_position: 0 };
+                        bq_episode: episode, bq_index: index, bq_position: 0, bq_need: fileMbit(f.length, card, series) };
                 });
                 // No circular references: external players serialize this array.
                 var externalPlaylist = playlist.map(function (data) {
@@ -1469,7 +1530,7 @@
                         }
                     }, function (error) {
                         reject(error, { season: season, episode: data.bq_episode, path: data.path, hash: hash, position: opts.position });
-                    });
+                    }, { need: data.bq_need, force: opts.force });
                 }
                 // Across releases an episode number is stable; its array index is not.
                 if (series && (opts.episode || opts.path || opts.episodeIndex !== undefined)) {
@@ -1826,8 +1887,24 @@
         tryCandidate(candidates, 0, card, target);
     }
 
-    function tryCandidate(candidates, idx, card, opts) {
+    function tryCandidate(candidates, idx, card, opts, slow) {
         var requestId = operation;
+        slow = slow || [];
+        // Канал до пристрою вже заміряно: важчі файли однаково фризитимуть.
+        while (linkLimit && !curIsSeries && curRuntime > 0 && idx < candidates.length &&
+            candidates[idx].Size * 8 / (curRuntime * 60) / 1e6 > linkLimit) idx++;
+        if (slow.length && (slow.length >= 4 || idx >= candidates.length || idx >= 12)) {
+            // Швидкої не знайшлося: краще найближча до потрібної швидкості, ніж нічого.
+            slow.sort(function (a, b) { return b.ratio - a.ratio; });
+            var choice = slow[0], forced = {}, from = choice.opts || opts || {};
+            Object.keys(from).forEach(function (key) { forced[key] = from[key]; });
+            forced.force = true;
+            lastReport.release = choice.item.Title;
+            Lampa.Noty.show('Достатньо швидкої роздачі немає — вмикаю найшвидшу, можливі паузи');
+            return playInTorrserve(choice.item, card, function (retryOpts, error) {
+                if (current(requestId)) report(error && error.message || 'Роздача не запустилася', error && error.reason);
+            }, forced);
+        }
         if (idx >= candidates.length || idx >= 12) {
             return report('Перевірено ' + Math.min(idx, candidates.length) + ' кандидатів — запуск не підтверджено. ' +
                 'Причини збережено в «Остання перевірка».');
@@ -1845,7 +1922,8 @@
             lastReport.reasons[reason] = (lastReport.reasons[reason] || 0) + 1;
             if (error.terminal) return report(error.message || 'Перевір налаштування TorrServe');
             lastReport.lastFailure = error.message || 'Кандидат не підійшов';
-            tryCandidate(candidates, idx + 1, card, retryOpts || opts);
+            if (reason === 'slow' || reason === 'network') slow.push({ item: best, ratio: error.ratio || 0, opts: retryOpts || opts });
+            tryCandidate(candidates, idx + 1, card, retryOpts || opts, slow);
         }, opts);
     }
 
@@ -1988,7 +2066,7 @@
             field: { name: 'Остання перевірка', description: 'Стан пошуку, кількість кандидатів і причини відмов' },
             onRender: function (item) { item.on('hover:enter', function () {
                 var names = { identity: 'Не той або непідтверджений рік фільму', language: 'Мова', hdr: 'HDR/DV', size: 'Розмір', link: 'Немає посилання', cam: 'Екранка',
-                    '3d': '3D', series: 'Серіал замість фільму', metadata: 'Метадані / сезон / файли', playback: 'Плеєр / аудіодоріжка', stream: 'Готовність відеопотоку', excluded: 'Тимчасово виключені роздачі', server: 'TorrServe', parser: 'Парсер' };
+                    '3d': '3D', series: 'Серіал замість фільму', metadata: 'Метадані / сезон / файли', playback: 'Плеєр / аудіодоріжка', stream: 'Готовність відеопотоку', slow: 'Роздача повільніша за відео', network: 'Повільна мережа до TorrServe', excluded: 'Тимчасово виключені роздачі', server: 'TorrServe', parser: 'Парсер' };
                 var items = [{ title: escapeText(lastReport.status) },
                     { title: 'Знайдено: ' + lastReport.found + '; кандидатів: ' + lastReport.candidates + '; спроб: ' + lastReport.tried }];
                 var stats = lastReport.search;
