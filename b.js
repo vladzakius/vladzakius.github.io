@@ -1,7 +1,7 @@
 (function () {
     'use strict';
 
-    var BQ_VERSION = 47;
+    var BQ_VERSION = 48;
 
     // Нова версія має право працювати поверх старої; стара не блокує нову
     if (window.bq_version && window.bq_version >= BQ_VERSION) return;
@@ -157,9 +157,20 @@
             (tvMode() === 'uhd' ? 80 : 30);
     }
 
+    // На Android торренти зазвичай відкриває окремий застосунок (Vimu, Just Player…).
+    function externalAndroidPlayer() {
+        try {
+            if (!Lampa.Platform || !Lampa.Platform.is('android')) return false;
+            var kind = Lampa.Storage.field ? Lampa.Storage.field('player_torrent') : Lampa.Storage.get('player_torrent', '');
+            return kind !== 'inner';
+        } catch (e) { return false; }
+    }
+
     function codecPreference() {
         var preference = cfg('codec', 'auto');
         if (preference !== 'auto') return preference;
+        // Кодеки браузера нічого не кажуть про зовнішній плеєр, а він про збій не повідомляє.
+        if (externalAndroidPlayer()) return 'avc';
         try {
             var video = document.createElement('video');
             if (video.canPlayType('video/mp4; codecs="hvc1.1.6.L93.B0"') === 'probably') return 'hevc';
@@ -2035,8 +2046,8 @@
 
         Lampa.SettingsApi.addParam({
             component: 'best_quality',
-            param: { name: STORE.codec, type: 'select', values: { auto: 'Авто (за даними браузера)', any: 'Будь-який', hevc: 'HEVC / H.265', av1: 'AV1', avc: 'H.264' }, default: 'auto' },
-            field: { name: 'Бажаний кодек', description: 'Авто дає перевагу заявленому браузером кодеку. Для зовнішнього плеєра можна обрати вручну' }
+            param: { name: STORE.codec, type: 'select', values: { auto: 'Авто', any: 'Будь-який', hevc: 'HEVC / H.265', av1: 'AV1', avc: 'H.264' }, default: 'auto' },
+            field: { name: 'Бажаний кодек', description: 'Авто: для зовнішнього плеєра на Android — H.264, інакше за даними браузера. Якщо HEVC відтворюється добре, його можна обрати вручну' }
         });
 
         Lampa.SettingsApi.addParam({

@@ -1147,3 +1147,19 @@ test('HDrezka studio and HDRip are not mistaken for HDR',()=>{
     assert(f.api.scoreRelease(release('Example HDRip','b'))>0);
     assert.equal(f.api.scoreRelease(release('Example 2160p HDR10+','c')),-1);
 });
+// v48: an external Android player cannot report a decoder failure.
+test('auto codec is H.264 only for an external Android player',()=>{
+    const run=(android,player,codec)=>{
+        const f=fixture();f.context.document.createElement=()=>({canPlayType:()=>'probably'});
+        f.context.Lampa.Platform={is:name=>android&&name==='android'};
+        f.context.Lampa.Storage.field=()=>player;if(codec)f.storage.bq_codec=codec;
+        return f;
+    };
+    assert.equal(run(true,'android').api.codecPreference(),'avc');
+    assert.equal(run(true,'inner').api.codecPreference(),'hevc');
+    assert.equal(run(false,'other').api.codecPreference(),'hevc');
+    assert.equal(run(true,'android','hevc').api.codecPreference(),'hevc');
+    const f=run(true,'android');
+    f.api.pick([release('Example 1080p HEVC','hevc',{Seeders:90}),release('Example 1080p H.264','avc',{Seeders:10})],{title:'Example'});
+    assert.equal(f.requests[0].body.link,'avc');
+});
