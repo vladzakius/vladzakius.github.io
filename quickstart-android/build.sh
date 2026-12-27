@@ -41,7 +41,7 @@ PY
 fi
 "$bt/aapt2" compile --dir res -o out/res.zip
 "$bt/aapt2" link -o out/base.apk -I "$jarfile" --manifest AndroidManifest.xml -A assets --java out/gen out/res.zip
-javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jarfile" -d out/classes $(find src out/gen -name '*.java')
+javac -encoding UTF-8 --release 8 -classpath "$jarfile" -d out/classes $(find src out/gen -name '*.java')
 jar cf out/code.jar -C out/classes .
 "$bt/d8" --min-api 26 --lib "$jarfile" --output out/dex out/code.jar
 (cd out/dex && zip -q ../base.apk classes*.dex)
