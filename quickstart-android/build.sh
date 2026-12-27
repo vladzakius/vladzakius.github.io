@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 sdk=$(printenv ANDROID_HOME || printenv ANDROID_SDK_ROOT)
 bt=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | grep -E '/[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
 platform=$(find "$sdk/platforms" -mindepth 1 -maxdepth 1 -type d | grep -E '/android-[0-9]+$' | sort -V | tail -1)
+if test -d "$sdk/build-tools/35.0.0"; then bt="$sdk/build-tools/35.0.0"; fi
 if test -f "$sdk/platforms/android-35/android.jar"; then platform="$sdk/platforms/android-35"; fi
 jarfile="$platform/android.jar"
 echo "Building with $bt on $platform"
@@ -15,7 +16,7 @@ javac -encoding UTF-8 -d out/tests src/ua/quickstart/tv/Sources.java tests/Sourc
 java -ea -cp out/tests ua.quickstart.tv.SourceTest
 if [[ "$(printenv GITHUB_ACTIONS || true)" == true ]]; then
     # Independently check the pinned upstream manifests. These files are never bundled or run.
-    python3 - "$bt/aapt2" <<'PY'
+    python3 - "$bt/aapt" <<'PY'
 import hashlib,pathlib,re,subprocess,sys
 s=pathlib.Path('src/ua/quickstart/tv/Sources.java').read_text()
 urls=re.findall(r'"(https://github.com/[^"]+\.apk)"',s)
@@ -28,10 +29,12 @@ for i,url in enumerate(urls):
         subprocess.run(['curl','-fsSL','--proto','=https','--proto-redir','=https','--retry','2','--max-time','60','-o',str(apk),url],check=True)
         assert hashlib.sha256(apk.read_bytes()).hexdigest()==digests[i]
         info=subprocess.check_output([sys.argv[1],'dump','badging',str(apk)],text=True,errors='replace')
-        print(info.splitlines()[0], flush=True)
+        print(info[:490], flush=True)
         assert "package: name='"+ids[i]+"'" in info
-        minimum=re.search(r"sdkVersion:'(\d+)'",info)
-        assert minimum and int(minimum[1])<=28
+        minimum=re.search(r"(?im)^(?:min)?sdkVersion:\s*'?(\d+)",info)
+        api=int(minimum[1]) if minimum else int(subprocess.check_output(['apkanalyzer','manifest','min-sdk',str(apk)]))
+        print('Minimum API:', api, flush=True)
+        assert api<=28
     finally:
         apk.unlink(missing_ok=True)
 PY
@@ -51,6 +54,7 @@ keytool -genkeypair -alias preview -keyalg RSA -keysize 2048 -validity 365 -dnam
 "$bt/apksigner" verify --verbose --print-certs dist/QuickStart-TV.apk
 "$bt/aapt2" dump badging dist/QuickStart-TV.apk > out/manifest.txt
 head -25 out/manifest.txt
-grep -q 'leanback-launchable-activity' out/manifest.txt
+"$bt/aapt2" dump xmltree --file AndroidManifest.xml dist/QuickStart-TV.apk > out/tree.txt
+grep -q 'android.intent.category.LEANBACK_LAUNCHER' out/tree.txt
 unzip -tq dist/QuickStart-TV.apk
 (cd dist && sha256sum QuickStart-TV.apk | tee SHA256SUMS.txt)
