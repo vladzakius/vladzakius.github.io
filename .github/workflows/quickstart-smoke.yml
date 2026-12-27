@@ -30,7 +30,15 @@ jobs:
             image='system-images;android-28;android-tv;x86'
           fi
           echo "$image"
-          sdkmanager "$image" > /tmp/installed.txt
+          sdkmanager --sdk_root="$ANDROID_HOME" "$image" </dev/null > /tmp/installed.txt || true
+          if ! test -e "$ANDROID_HOME/system-images/android-28/android-tv/x86/system.img"; then
+            tail -c 460 /tmp/installed.txt
+            image='system-images;android-28;default;x86_64'
+            sdkmanager --sdk_root="$ANDROID_HOME" "$image" </dev/null > /tmp/default.txt
+            tail -c 320 /tmp/default.txt
+          fi
+          echo "Using $image"
+          ls -l "$ANDROID_HOME/system-images/android-28/"
           echo no | avdmanager create avd -n preview -k "$image" --force > /tmp/avd.txt
           emulator -avd preview -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -skin 1280x720 -dpi-device 213 -cores 2 -memory 2048 -camera-back none -camera-front none > /tmp/emulator.txt 2>&1 &
           trap 'tail -10 /tmp/emulator.txt || true; adb emu kill || true' EXIT
