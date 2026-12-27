@@ -6,7 +6,9 @@ import java.security.MessageDigest;
 import javax.net.ssl.HttpsURLConnection;
 
 final class Sources {
-    static final String[] IDS = {"top.rootu.lampa", "ru.yourok.torrserve", "ru.yourok.torrserve.silo"};
+    // Only the first two IDs have installable APKs. Alternatives are detection/launch only.
+    static final int LITE=0, MATRIX=1, SILO=2, LAMPA_TV=3;
+    static final String[] IDS = {"top.rootu.lampa", "ru.yourok.torrserve", "ru.yourok.torrserve.silo", "ru.twicker.lampa"};
     static final String WIZARD = "https://vladzakius.github.io/q.js";
     static final String[] URLS = {
         "https://github.com/lampa-app/LAMPA/releases/download/v1.14.1/app-lite-release.apk",

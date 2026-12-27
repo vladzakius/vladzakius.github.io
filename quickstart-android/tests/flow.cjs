@@ -38,4 +38,24 @@ t=trial(BOTH);t.key('prev');t.key('ok');t.key('prev');t.key('ok');t.key('next');
 assert.deepEqual(t.calls,['exit']);
 t=trial(NONE);t.click();t.key('back');assert.deepEqual(t.calls,[]);
 t.event('refresh',BOTH);assert(t.nodes.items.children[0].disabled && t.nodes.items.children[1].disabled);
-console.log('8 UI scenarios passed');
+const TV=[false,true,false,true], DUAL=[true,true,false,true];
+t=trial(TV);
+assert.equal(t.nodes.items.children[0].children[1].textContent,'Lampa TV');
+assert.equal(t.nodes.items.children[0].children[2].textContent,'Вже є');
+assert(t.nodes.items.children[0].disabled && !t.nodes.items.children[3].disabled);
+assert.equal(t.nodes.actions.children[0].textContent,'Продовжити · 2');
+t.click();t.event('offline',TV);t.click(2);t.click();
+assert.deepEqual(t.calls,['probe','wizardTV']);
+t.event('lampaBack',TV); t.click(2);
+assert.deepEqual(t.calls,['probe','wizardTV','lampaTV']);
+t=trial([false,false,false,true]);t.toggle(1);t.click();t.click(1);
+assert.deepEqual(t.calls,['lampaTV']);
+for (const idx of [0,1]){
+    t=trial(DUAL); t.toggle(2);t.click();
+    assert.equal(t.nodes.title.textContent,'Яку Lampa відкрити?');
+    t.click(idx);t.click();
+    assert.deepEqual(t.calls,[idx?'wizard':'wizardTV']);
+}
+t=trial(NONE);t.event('refresh',TV);assert(t.nodes.items.children[0].disabled);t.click();
+assert.deepEqual(t.calls,['probe']);
+console.log('13 UI scenarios passed, including TV, Lite, both, and a package refresh');

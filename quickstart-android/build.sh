@@ -22,7 +22,8 @@ s=pathlib.Path('src/ua/quickstart/tv/Sources.java').read_text()
 urls=re.findall(r'"(https://github.com/[^"]+\.apk)"',s)
 digests=re.findall(r'"([a-f0-9]{64})"',s)
 ids=re.findall(r'"((?:top|ru)\.[\w.]+)"',s)
-assert len(urls)==len(digests)==2 and len(ids)==3
+assert len(urls)==len(digests)==2
+assert ids==["top.rootu.lampa", "ru.yourok.torrserve", "ru.yourok.torrserve.silo", "ru.twicker.lampa"]
 for i,url in enumerate(urls):
     apk=pathlib.Path('out/upstream.apk')
     try:
@@ -56,5 +57,6 @@ keytool -genkeypair -alias preview -keyalg RSA -keysize 2048 -validity 365 -dnam
 head -25 out/manifest.txt
 "$bt/aapt2" dump xmltree --file AndroidManifest.xml dist/QuickStart-TV.apk > out/tree.txt
 grep -q 'android.intent.category.LEANBACK_LAUNCHER' out/tree.txt
+grep -q 'ru.twicker.lampa' out/tree.txt
 unzip -tq dist/QuickStart-TV.apk
 (cd dist && sha256sum QuickStart-TV.apk | tee SHA256SUMS.txt)

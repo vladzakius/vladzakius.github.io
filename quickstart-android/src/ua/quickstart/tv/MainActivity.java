@@ -63,13 +63,17 @@ public final class MainActivity extends Activity {
         try { getPackageManager().getPackageInfo(Sources.IDS[id],0); return true; }
         catch(PackageManager.NameNotFoundException no) { return false; }
     }
-    private boolean found(int id) { return installed(id) || (id==1 && installed(2)); }
+    private boolean found(int id) {
+        if (id==Sources.LITE) return installed(Sources.LAMPA_TV) || installed(Sources.LITE);
+        if (id==Sources.MATRIX) return installed(Sources.MATRIX) || installed(Sources.SILO);
+        return installed(id);
+    }
     private void js(String line){
         if (loaded && view!=null && !isFinishing()) view.evaluateJavascript(line,null);
     }
     private void signal(String event) {
         if (!active) { delayed=event; return; }
-        js("window.receive("+JSONObject.quote(event)+",["+installed(0)+","+installed(1)+","+installed(2)+"])");
+        js("window.receive("+JSONObject.quote(event)+",["+installed(Sources.LITE)+","+installed(Sources.MATRIX)+","+installed(Sources.SILO)+","+installed(Sources.LAMPA_TV)+"])");
     }
     @Override protected void onResume(){
         super.onResume();
@@ -126,14 +130,17 @@ public final class MainActivity extends Activity {
                 else if("install1".equals(what)) install(1);
                 else if("probe".equals(what)) probe();
                 else if("torr".equals(what)) open(1,false);
-                else if("lampa".equals(what)) open(0,false);
-                else if("wizard".equals(what)) open(0,true);
+                else if("lampa".equals(what)) open(Sources.LITE,false);
+                else if("wizard".equals(what)) open(Sources.LITE,true);
+                else if("lampaTV".equals(what)) open(Sources.LAMPA_TV,false);
+                else if("wizardTV".equals(what)) open(Sources.LAMPA_TV,true);
             });
         }
     }
     private void open(int id, boolean copy){
-        int app = id==1 && !installed(1) ? 2 : id;
+        int app = id==Sources.MATRIX && !installed(Sources.MATRIX) ? Sources.SILO : id;
         try {
+            if(!installed(app)) {signal("unavailable");return;}
             String pkg=Sources.IDS[app];
             Intent i=getPackageManager().getLeanbackLaunchIntentForPackage(pkg);
             if (i==null) i=getPackageManager().getLaunchIntentForPackage(pkg);
@@ -142,7 +149,7 @@ public final class MainActivity extends Activity {
                 ClipboardManager cb=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
                 cb.setPrimaryClip(ClipData.newPlainText("QuickStart TV",Sources.WIZARD));
             }
-            external=id; left=false; startActivity(i);
+            external=(id==Sources.LAMPA_TV ? Sources.LITE : id); left=false; startActivity(i);
         } catch(RuntimeException e) {external=-1; signal("unavailable");}
     }
     private void probe(){

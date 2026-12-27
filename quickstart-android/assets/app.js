@@ -2,10 +2,10 @@
     'use strict';
     var $ = function(id){return document.getElementById(id);};
     var options=['Встановити Lampa','Встановити TorrServe','Налаштувати TorrServe','Налаштувати Lampa'];
-    var apps=[false,false,false], chosen=[false,false,false,false], targets=[], handlers=[];
+    var tvTarget=false, apps=[false,false,false,false], chosen=[false,false,false,false], targets=[], handlers=[];
     var focus=0, page='boot', current=-1, queue=[], report=[], busy=false, launched=false;
     function send(what){Device.action(what);}
-    function found(i){return i===0 ? apps[0] : (apps[1]||apps[2]);}
+    function found(i){return i===0 ? !!(apps[0]||apps[3]) : (apps[1]||apps[2]);}
     function has(i){return found(i) || chosen[i];}
     function locked(i){return i<2 ? found(i) : !has(i===2?1:0);}
     function el(tag,parent,cls,txt){
@@ -49,10 +49,11 @@
     }
     function row(i){
         var disabled=locked(i), on=chosen[i], status;
-        if(disabled) status=i===1&&apps[2]&&!apps[1]?'Є Silo':i<2?'Вже є':i===2?'Потрібен TorrServe':'Потрібна Lampa';
+        if(i===0&&apps[3]) status=apps[0]?'Є TV і Lite':'Вже є';
+        else if(disabled) status=i===1&&apps[2]&&!apps[1]?'Є Silo':i<2?'Вже є':i===2?'Потрібен TorrServe':'Потрібна Lampa';
         else status=['Lite 1.14.1','MatriX 145',apps[2]&&!apps[1]?'Відкрити Silo':'Перевірка на ТВ','Майстер q.js'][i];
         var r=el('button',$('items'),'row'+(on?' on':'')+(disabled&&i<2?' lock':''));
-        el('i',r,'','');el('span',r,'name',options[i]);el('span',r,'state',status);
+        el('i',r,'','');el('span',r,'name',i===0&&apps[3]?(apps[0]?'Lampa':'Lampa TV'):options[i]);el('span',r,'state',status);
         r.setAttribute('role','checkbox');r.setAttribute('aria-checked',String(!!on||!!(disabled&&i<2)));
         if(disabled){r.disabled=true;return;}
         bind(r,function(){chosen[i]=!chosen[i];plan(i);});
@@ -89,6 +90,8 @@
             if(apps[2]&&!apps[1]) server('silo'); else scan();
         }else{
             if(!found(0))return advance('Lampa відсутня. Майстер пропущено.');
+            if(apps[0]&&apps[3])return chooseLampa();
+            tvTarget=!!apps[3];
             lampa('');
         }
     }
@@ -127,15 +130,22 @@
         if(!apps[2]||apps[1])button('Перевірити',scan);
         button('Пропустити',skip);select(0);
     }
+    function chooseLampa(){
+        draw('choose','Яку Lampa відкрити?','На телевізорі є дві версії. Вибери ту, якою користуєшся.','play','Кожна версія має власні\nналаштування й плагіни.','LAMPA');
+        button('Lampa TV',function(){tvTarget=true;lampa('');});
+        button('Lampa Lite',function(){tvTarget=false;lampa('');});
+        button('Пропустити',skip);
+        select(0);
+    }
     function lampa(error){
         draw('lampa',launched?'Повернулися з Lampa':'Майстер у Lampa',
             error||(launched?'У Lampa відкрий «Налаштування → Швидкий старт → Перевірити телевізор». Обирай лише потрібні доповнення.':
             'Якщо майстер вже є, відкрий «Швидкий старт» у налаштуваннях. Інакше зайди в «Розширення → Додати» та встав або введи адресу один раз.'),
-            'play','Зміни підтверджуєш у Lampa.\nЧинні плагіни залишаються.','LAMPA');
+            'play','Зміни підтверджуєш у Lampa.\nЧинні плагіни залишаються.',tvTarget?'LAMPA TV':'LAMPA LITE');
         var code=el('div',$('text'),'','https://vladzakius.github.io/q.js');code.id='code';
         if(launched) button('Завершити',function(){advance('Lampa відкрита. Зміни перевір у Lampa.');},true);
-        button('Скопіювати й відкрити Lampa',function(){launch('wizard');},!launched);
-        button('Майстер уже є',function(){launch('lampa');});
+        button('Скопіювати й відкрити Lampa',function(){launch(tvTarget?'wizardTV':'wizard');},!launched);
+        button('Майстер уже є',function(){launch(tvTarget?'lampaTV':'lampa');});
         if(!launched)button('Пропустити',skip);
         select(0);
     }
