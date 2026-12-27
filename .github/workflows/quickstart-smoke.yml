@@ -90,8 +90,30 @@ jobs:
           adb exec-out screencap -p > checks/back.png
           adb logcat -d -s AndroidRuntime:E chromium:E | tail -25
           adb shell dumpsys activity activities | grep -i 'ResumedActivity.*ua.quickstart.tv.preview'
-          # Start a clean second session in the disposable emulator, simulating both installed IDs.
+          # Exercise the two possible targets on a disposable emulator, without any real account.
+          # An empty, test-only activity supplies the TV ID. It is never included in a deliverable.
           adb shell am force-stop ua.quickstart.tv.preview
+          tmpdir=$(mktemp -d)
+          bt="$ANDROID_HOME/build-tools/35.0.0"
+          cat > "$tmpdir/AndroidManifest.xml" <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="ru.twicker.lampa">
+              <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28"/>
+              <application android:label="Local test fixture" android:testOnly="true" android:hasCode="false">
+                  <activity android:name="android.app.Activity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          XML
+          "$bt/aapt2" link -I "$ANDROID_HOME/platforms/android-35/android.jar" --manifest "$tmpdir/AndroidManifest.xml" -o "$tmpdir/empty.apk"
+          pass=$(openssl rand -hex 20)
+          keytool -genkeypair -alias fixture -keyalg RSA -keysize 2048 -validity 1 -dname CN=TestOnly -keystore "$tmpdir/test.p12" -storetype PKCS12 -storepass "$pass" -noprompt
+          "$bt/apksigner" sign --ks "$tmpdir/test.p12" --ks-pass "pass:$pass" --out "$tmpdir/tv.apk" "$tmpdir/empty.apk"
+          adb install -t "$tmpdir/tv.apk"
+          rm -rf "$tmpdir"
           python3 - <<'PYCODE'
           from pathlib import Path
           import re, subprocess, hashlib
@@ -99,25 +121,42 @@ jobs:
           urls=re.findall(r'"(https://github.com/[^"]+\.apk)"',code)
           hashes=re.findall(r'"([a-f0-9]{64})"',code)
           assert len(hashes)==len(urls)==2
-          for url,digest in zip(urls,hashes):
-              apk=Path('/tmp/fixture.apk')
+          for url,digest,name in zip(urls,hashes,['lite','server']):
+              apk=Path('/tmp/'+name+'.apk')
               subprocess.run(['curl','-fsSL','--proto','=https','--proto-redir','=https','--retry','2','--max-time','45','-o',str(apk),url],check=True)
               assert hashlib.sha256(apk.read_bytes()).hexdigest()==digest
-              subprocess.run(['adb','install',str(apk)],check=True)
-              apk.unlink()
           PYCODE
-          adb shell am start -W -n ua.quickstart.tv.preview/ua.quickstart.tv.MainActivity
-          sleep 4
-          adb exec-out screencap -p > checks/existing.png
-          adb shell input keyevent KEYCODE_DPAD_CENTER
-          sleep 4
-          adb exec-out screencap -p > checks/server.png
-          adb shell input keyevent KEYCODE_DPAD_UP
-          sleep 1
-          adb shell input keyevent KEYCODE_DPAD_CENTER
-          sleep 1
-          adb exec-out screencap -p > checks/lampa.png
-          test "$(sha256sum checks/*.png | cut -d' ' -f1 | sort -u | wc -l)" -ge 8
+          adb install /tmp/server.apk
+          check_launch() {
+            adb shell am start -W -n ua.quickstart.tv.preview/ua.quickstart.tv.MainActivity
+            sleep 4
+            adb exec-out screencap -p > "checks/$1.png"
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 4
+            adb exec-out screencap -p > "checks/$1-server.png"
+            adb shell input keyevent KEYCODE_DPAD_UP
+            sleep 1
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 1
+            if [[ "$1" == dual ]]; then
+              adb exec-out screencap -p > checks/choice.png
+              adb shell input keyevent KEYCODE_DPAD_CENTER
+              sleep 1
+            fi
+            adb exec-out screencap -p > "checks/$1-lampa.png"
+            adb shell input keyevent KEYCODE_DPAD_CENTER
+            sleep 2
+            adb shell dumpsys activity activities | grep -i 'ResumedActivity.*ru\.twicker\.lampa/'
+            adb shell input keyevent KEYCODE_BACK
+            sleep 2
+            adb shell dumpsys activity activities | grep -i 'ResumedActivity.*ua.quickstart.tv.preview'
+            adb exec-out screencap -p > "checks/$1-return.png"
+          }
+          check_launch existing
+          adb shell am force-stop ua.quickstart.tv.preview
+          adb install /tmp/lite.apk
+          check_launch dual
+          test "$(sha256sum checks/*.png | cut -d' ' -f1 | sort -u | wc -l)" -ge 9
           # Compare pixels at the centre of each real on-screen checkbox.
           cat > /tmp/Check.java <<'JAVA'
           import javax.imageio.ImageIO;
