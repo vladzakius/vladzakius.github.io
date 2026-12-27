@@ -21,6 +21,7 @@ jobs:
           export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
           mkdir -p checks
           if ! test -w /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          if ! command -v emulator >/dev/null; then sdkmanager "emulator" > /tmp/install-emulator.txt; fi
           emulator -accel-check
           sdkmanager --list > /tmp/sdk.txt
           grep -E 'system-images;android-28;.*x86' /tmp/sdk.txt | cut -c 1-100
@@ -31,7 +32,7 @@ jobs:
           echo "$image"
           sdkmanager "$image" > /tmp/installed.txt
           echo no | avdmanager create avd -n preview -k "$image" --force > /tmp/avd.txt
-          emulator -avd preview -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -skin 1280x720 -dpi-device 213 -cores 2 -memory 2048 -camera-back none -camera-front none > /tmp/emulator.txt 2>&1 &
+          emulator -avd preview -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -skin 1280x720 -dpi-device 213 -cores 2 -memory 2048 -camera-back none -camera-front none > /tmp/emulator.txt 2>&1 &
           trap 'tail -10 /tmp/emulator.txt || true; adb emu kill || true' EXIT
           timeout 140 adb wait-for-device
           for attempt in $(seq 1 60); do
