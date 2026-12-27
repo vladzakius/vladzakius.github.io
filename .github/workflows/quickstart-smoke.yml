@@ -58,11 +58,20 @@ jobs:
           adb shell getprop ro.build.version.sdk | grep 28
           adb shell input keyevent 82
           adb install QuickStart-TV.apk
+          # Select D-pad navigation on the launcher before opening the app, as on a TV.
+          adb shell input keyevent KEYCODE_DPAD_UP
           adb shell am start -W -n ua.quickstart.tv.preview/ua.quickstart.tv.MainActivity
           sleep 6
           adb exec-out screencap -p > checks/start.png
           adb shell input keyevent KEYCODE_DPAD_UP
           sleep 1
+          adb exec-out screencap -p > checks/focus.png
+          if cmp -s checks/start.png checks/focus.png; then
+            echo "Navigation key consumed by Android. Retrying once."
+            adb shell input keyevent KEYCODE_DPAD_UP
+            sleep 1
+            adb exec-out screencap -p > checks/focus.png
+          fi
           adb shell input keyevent KEYCODE_DPAD_CENTER
           sleep 1
           adb exec-out screencap -p > checks/unchecked.png
@@ -81,7 +90,53 @@ jobs:
           adb exec-out screencap -p > checks/back.png
           adb logcat -d -s AndroidRuntime:E chromium:E | tail -25
           adb shell dumpsys activity activities | grep -i 'ResumedActivity.*ua.quickstart.tv.preview'
-          test "$(sha256sum checks/*.png | cut -d' ' -f1 | sort -u | wc -l)" -ge 3
+          # Start a clean second session in the disposable emulator, simulating both installed IDs.
+          adb shell am force-stop ua.quickstart.tv.preview
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import re, subprocess, hashlib
+          code=Path('../quickstart-android/src/ua/quickstart/tv/Sources.java').read_text()
+          urls=re.findall(r'"(https://github.com/[^"]+\.apk)"',code)
+          hashes=re.findall(r'"([a-f0-9]{64})"',code)
+          assert len(hashes)==len(urls)==2
+          for url,digest in zip(urls,hashes):
+              apk=Path('/tmp/fixture.apk')
+              subprocess.run(['curl','-fsSL','--proto','=https','--proto-redir','=https','--retry','2','--max-time','45','-o',str(apk),url],check=True)
+              assert hashlib.sha256(apk.read_bytes()).hexdigest()==digest
+              subprocess.run(['adb','install',str(apk)],check=True)
+              apk.unlink()
+          PYCODE
+          adb shell am start -W -n ua.quickstart.tv.preview/ua.quickstart.tv.MainActivity
+          sleep 4
+          adb exec-out screencap -p > checks/existing.png
+          adb shell input keyevent KEYCODE_DPAD_CENTER
+          sleep 4
+          adb exec-out screencap -p > checks/server.png
+          adb shell input keyevent KEYCODE_DPAD_UP
+          sleep 1
+          adb shell input keyevent KEYCODE_DPAD_CENTER
+          sleep 1
+          adb exec-out screencap -p > checks/lampa.png
+          test "$(sha256sum checks/*.png | cut -d' ' -f1 | sort -u | wc -l)" -ge 8
+          # Compare pixels at the centre of each real on-screen checkbox.
+          cat > /tmp/Check.java <<'JAVA'
+          import javax.imageio.ImageIO;
+          import java.io.File;
+          class Check {
+            public static void main(String[] args) throws Exception {
+              for(String name : new String[]{"start","unchecked","existing"}){
+                java.awt.image.BufferedImage im = ImageIO.read(new File("checks/"+name+".png"));
+                int count=0;
+                for(int y=220;y<510;y++) for(int x=65;x<130;x++){
+                  int p=im.getRGB(x,y);
+                  if(((p>>16)&255)>220 && ((p>>8)&255)>75 && ((p>>8)&255)<146 && (p & 255)<100) count++;
+                }
+                System.out.println(name+" selected pixels = "+count);
+              }
+            }
+          }
+          JAVA
+          java /tmp/Check.java
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
