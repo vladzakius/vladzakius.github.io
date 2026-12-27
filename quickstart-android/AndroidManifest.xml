@@ -1,0 +1,27 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="ua.quickstart.tv.preview" android:versionCode="3" android:versionName="0.3">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+    <uses-feature android:name="android.software.leanback" android:required="false"/>
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
+    <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <queries>
+        <package android:name="top.rootu.lampa"/>
+        <package android:name="ru.yourok.torrserve"/>
+        <package android:name="ru.yourok.torrserve.silo"/>
+    </queries>
+    <application android:label="QuickStart TV" android:icon="@drawable/icon" android:banner="@drawable/banner"
+        android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+        android:allowBackup="false" android:networkSecurityConfig="@xml/network">
+        <activity android:name="ua.quickstart.tv.MainActivity" android:exported="true"
+            android:screenOrientation="landscape" android:configChanges="orientation|screenSize|keyboardHidden|keyboard|navigation">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER"/>
+            </intent-filter>
+        </activity>
+        <provider android:name="ua.quickstart.tv.PreviewFile" android:authorities="ua.quickstart.tv.preview.checked"
+            android:exported="false" android:grantUriPermissions="true"/>
+    </application>
+</manifest>
