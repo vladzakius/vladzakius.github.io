@@ -30,10 +30,27 @@ jobs:
           tail -c 480 /tmp/image.txt
           test -e "$ANDROID_HOME/system-images/android-28/google_apis/x86_64/system.img"
           echo "Using $image"
-          echo no | avdmanager create avd -n preview -k "$image" --force > /tmp/avd.txt
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd -n preview -k "$image" --force --path "$ANDROID_AVD_HOME/preview.avd" > /tmp/avd.txt
+          tail -c 480 /tmp/avd.txt
+          if ! test -s "$ANDROID_AVD_HOME/preview.ini"; then
+            test -e "$ANDROID_AVD_HOME/preview.avd/config.ini"
+            printf 'avd.ini.encoding=UTF-8\npath=%s/preview.avd\ntarget=android-28\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/preview.ini"
+          fi
+          emulator -list-avds | grep 'preview' 
           emulator -avd preview -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader -skin 1280x720 -dpi-device 213 -cores 2 -memory 2048 -camera-back none -camera-front none > /tmp/emulator.txt 2>&1 &
-          trap 'tail -10 /tmp/emulator.txt || true; adb emu kill || true' EXIT
-          timeout 140 adb wait-for-device
+          pid=$!
+          trap 'tail -26 /tmp/emulator.txt || true; adb emu kill || true' EXIT
+          adb start-server
+          for i in $(seq 1 40); do
+            if adb get-state 2>/dev/null | grep -q device; then break; fi
+            kill -0 "$pid"
+            sleep 2
+          done
+          timeout 10 adb wait-for-device
           for attempt in $(seq 1 60); do
             if adb shell getprop sys.boot_completed | grep -q 1; then break; fi
             sleep 2
