@@ -1,0 +1,39 @@
+#EXTM3U
+#EXTINF:-1 tvg-id="1Plus1Ukraina.ua" tvg-name="1+1 Україна" tvg-logo="https://i.imgur.com/FlG7npq.png" tvg-chno="1" tvg-country="UA" group-title="Основні",1+1 Україна
+http://stream.mcquack.net/219/index.m3u8
+#EXTINF:-1 tvg-id="ICTV2.ua" tvg-name="ICTV2" tvg-logo="https://i.imgur.com/J4zlRGv.png" tvg-chno="2" tvg-country="UA" group-title="Основні",ICTV2
+http://cdnua05.hls.tv/919/hls/8743361621b245838bee193c9ec28322/4835/stream.m3u8
+#EXTINF:-1 tvg-id="NovyKanal.ua" tvg-name="Новий канал" tvg-logo="https://i.imgur.com/4JhqpPM.png" tvg-chno="3" tvg-country="UA" group-title="Основні",Новий канал
+http://stream.mcquack.net/157/index.m3u8
+#EXTINF:-1 tvg-id="TET.ua" tvg-name="ТЕТ" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/3/31/TET_logo.svg/500px-TET_logo.svg.png" tvg-chno="4" tvg-country="UA" group-title="Основні",ТЕТ
+http://stream.mcquack.net/338/index.m3u8
+#EXTINF:-1 tvg-id="2Plus2.ua" tvg-name="2+2" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a4/2%2B2_logo_2017.svg/500px-2%2B2_logo_2017.svg.png" tvg-chno="5" tvg-country="UA" group-title="Основні",2+2
+http://stream.mcquack.net/173/index.m3u8
+#EXTINF:-1 tvg-id="Inter.ua" tvg-name="Інтер" tvg-logo="https://i.imgur.com/R06gbuT.png" tvg-chno="6" tvg-country="UA" group-title="Основні",Інтер
+http://stream.mcquack.net/174/index.m3u8
+#EXTINF:-1 tvg-id="NTN.ua" tvg-name="НТН" tvg-logo="https://i.imgur.com/AmyCNJv.png" tvg-chno="7" tvg-country="UA" group-title="Основні",НТН
+https://cdn15.live-tv.cloud/ua_infinitas_tv/ntn-abr/playlist.m3u8
+#EXTINF:-1 tvg-id="M1.ua" tvg-name="М1" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a9/M1_%28Ukraine%29_%282001-2021%29.svg/960px-M1_%28Ukraine%29_%282001-2021%29.svg.png" tvg-chno="8" tvg-country="UA" group-title="Основні",М1
+http://stream.mcquack.net/218/index.m3u8
+#EXTINF:-1 tvg-id="M2.ua" tvg-name="М2" tvg-logo="https://i.imgur.com/AfcBWCg.png" tvg-chno="9" tvg-country="UA" group-title="Основні",М2
+http://stream.mcquack.net/330/index.m3u8
+#EXTINF:-1 tvg-id="SuspilneSport.ua" tvg-name="Суспільне Спорт" tvg-logo="https://i.imgur.com/16IhU0M.png" tvg-chno="10" tvg-country="UA" group-title="Основні",Суспільне Спорт
+https://cdn15.live-tv.cloud/suspilne/sport-abr/playlist.m3u8
+#EXTINF:-1 tvg-id="TvoyeKinoHit.ua" tvg-name="Твоє кіно Хіт" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/5/53/%D0%A2%D0%B2%D0%BE%D1%94_%D0%BA%D1%96%D0%BD%D0%BE_%D0%A5%D1%96%D1%82_2025.jpg" tvg-chno="11" tvg-country="UA" group-title="Кіно",Твоє кіно Хіт
+http://194.213.121.1:4321/udp/228.0.3.173:1234
+#EXTINF:-1 tvg-id="TvoyeKinoAction.ua" tvg-name="Твоє кіно Action" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/5/51/%D0%A2%D0%B2%D0%BE%D1%94_%D0%BA%D1%96%D0%BD%D0%BE_Action_2025.png" tvg-chno="12" tvg-country="UA" group-title="Кіно",Твоє кіно Action
+http://194.213.121.1:4321/udp/228.0.3.174:1234
+#EXTINF:-1 tvg-id="TvoyeKinoRelax.ua" tvg-name="Твоє кіно Relax" tvg-logo="https://upload.wikimedia.org/wikipedia/commons/7/7e/%D0%A2%D0%B2%D0%BE%D1%94_%D0%BA%D1%96%D0%BD%D0%BE_Relax_2025.jpg" tvg-chno="13" tvg-country="UA" group-title="Кіно",Твоє кіно Relax
+http://194.213.121.1:4321/udp/228.0.3.175:1234
+#EXTINF:-1 tvg-id="FilmUADrama.ua" tvg-name="FILM.UA Драма" tvg-logo="https://i.imgur.com/Hnwsh5d.png" tvg-chno="14" tvg-country="UA" group-title="Кіно",FILM.UA Драма
+https://dash2.antik.sk/live/test_film_drama_atktv/playlist.m3u8
+#EXTINF:-1 tvg-id="KinoHit.ru" tvg-name="КИНОХИТ" tvg-logo="https://i.imgur.com/Ge8vkQM.png" tvg-chno="15" tvg-country="RU" group-title="Настрой кино!",КИНОХИТ
+http://185.121.1.163:8083/Kinohit/index.m3u8
+#EXTINF:-1 tvg-id="Kinopremyera.ru" tvg-name="Кинопремьера" tvg-logo="https://i.imgur.com/s0UYT8T.png" tvg-chno="16" tvg-country="RU" group-title="Настрой кино!",Кинопремьера
+http://185.121.1.163:8083/Kinopremyera/index.m3u8
+#EXTINF:-1 tvg-id="Kinosemja.ru" tvg-name="Киносемья" tvg-logo="https://i.imgur.com/4BF5VeK.png" tvg-chno="17" tvg-country="RU" group-title="Настрой кино!",Киносемья
+http://185.121.1.163:8083/Kinosemya/index.m3u8
+#EXTINF:-1 tvg-id="Kinosvidanie.ru" tvg-name="Киносвидание" tvg-logo="https://i.imgur.com/ZRaWqxj.png" tvg-chno="18" tvg-country="RU" group-title="Настрой кино!",Киносвидание
+http://tv.ttk.mx:9164
+#EXTINF:-1 tvg-id="Muzhskoekino.ru" tvg-name="Мужское кино" tvg-logo="https://i.imgur.com/8RN3tQC.png" tvg-chno="19" tvg-country="RU" group-title="Настрой кино!",Мужское кино
+http://91.205.196.18:8000/play/a02n
